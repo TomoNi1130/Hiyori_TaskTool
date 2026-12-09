@@ -281,6 +281,11 @@ internal class CalendarEntries(entries: List<PlannerEntry>) {
             tasksByDay[day].orEmpty() +
             singleDays[day].orEmpty()
 
+    fun hasEntriesOn(day: Long): Boolean =
+        tasksByDay.containsKey(day) ||
+            singleDays.containsKey(day) ||
+            multiDayPeriods.any { day >= checkNotNull(it.day) && day <= checkNotNull(it.lastScheduledDay) }
+
     fun singleDayOn(day: Long): List<PlannerEntry> =
         tasksByDay[day].orEmpty() + singleDays[day].orEmpty()
 

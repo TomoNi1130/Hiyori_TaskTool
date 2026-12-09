@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -85,6 +86,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -275,7 +277,8 @@ private fun PlannerScreen(
     var revision by remember { mutableIntStateOf(0) }
     val selectedDay = LocalDate.ofEpochDay(selectedEpochDay)
     val pager = rememberPagerState(initialPage = monthPage(YearMonth.from(selectedDay))) { monthPageCount }
-    val visibleMonth = monthAt(pager.currentPage)
+    val canGoPrev by remember(pager) { derivedStateOf { pager.currentPage > 0 } }
+    val canGoNext by remember(pager) { derivedStateOf { pager.currentPage < pager.pageCount - 1 } }
     LaunchedEffect(pager, weekly) {
         if (weekly) return@LaunchedEffect
         snapshotFlow { pager.settledPage to pager.isScrollInProgress }.collect { (page, moving) ->
@@ -554,22 +557,12 @@ private fun PlannerScreen(
             TopAppBar(
                 title = {
                     if (calendarTab) {
-                        TextButton(
+                        CalendarTopBarTitle(
+                            weekly = weekly,
+                            selectedDay = selectedDay,
+                            pager = pager,
                             onClick = { context.showPlannerDatePicker(selectedDay, onDate = ::jumpToDay) },
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                        ) {
-                            Text(
-                                if (weekly) weekStart(selectedDay).let { start ->
-                                    val end = start.plusDays(6)
-                                    "${start.monthValue}/${start.dayOfMonth}〜${end.monthValue}/${end.dayOfMonth}"
-                                } else "${visibleMonth.year}年 ${visibleMonth.monthValue}月",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
+                        )
                     } else if (section == PlannerSection.FOLDERS) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -603,14 +596,14 @@ private fun PlannerScreen(
                 },
                 navigationIcon = {
                     if (calendarTab) {
-                        IconButton(onClick = { moveMonth(-1) }, enabled = weekly || pager.targetPage > 0) {
+                        IconButton(onClick = { moveMonth(-1) }, enabled = weekly || canGoPrev) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = if (weekly) "前の週" else "前の月")
                         }
                     }
                 },
                 actions = {
                     if (calendarTab) {
-                        IconButton(onClick = { moveMonth(1) }, enabled = weekly || pager.targetPage < pager.pageCount - 1) {
+                        IconButton(onClick = { moveMonth(1) }, enabled = weekly || canGoNext) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = if (weekly) "次の週" else "次の月")
                         }
                         TextButton(onClick = { jumpToDay(today) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -657,7 +650,9 @@ private fun PlannerScreen(
                         }
                     },
                     modifier = placement.size(48.dp).dragCalendarAdd(
-                        addDrag, enabled = calendarTab && (weekly || !pager.isScrollInProgress),
+                        addDrag,
+                        enabled = calendarTab,
+                        canStart = { weekly || !pager.isScrollInProgress },
                         onPick = ::addOnDay,
                     ),
                     shape = CircleShape,
@@ -716,7 +711,7 @@ private fun PlannerScreen(
                         onRange = { first, last ->
                             showAgenda = false
                             val lastDate = LocalDate.ofEpochDay(last)
-                            selectedEpochDay = if (YearMonth.from(lastDate) == visibleMonth) last else first
+                            selectedEpochDay = if (YearMonth.from(lastDate) == monthAt(pager.currentPage)) last else first
                             draft = EntryDraft(day = first, endDay = last.takeUnless { it == first })
                         },
                     )
@@ -933,6 +928,36 @@ private fun PlannerScreen(
             onAllowNotifications = onAllowNotifications,
             onAllowExactAlarm = onAllowExactAlarm,
         )
+    }
+}
+
+@Composable
+private fun CalendarTopBarTitle(
+    weekly: Boolean,
+    selectedDay: LocalDate,
+    pager: PagerState,
+    onClick: () -> Unit,
+) {
+    val label = if (weekly) {
+        val start = weekStart(selectedDay)
+        val end = start.plusDays(6)
+        "${start.monthValue}/${start.dayOfMonth}〜${end.monthValue}/${end.dayOfMonth}"
+    } else {
+        val visibleMonth = monthAt(pager.currentPage)
+        "${visibleMonth.year}年 ${visibleMonth.monthValue}月"
+    }
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
     }
 }
 

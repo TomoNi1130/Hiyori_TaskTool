@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -310,175 +311,238 @@ internal fun MonthCalendar(
                 .semantics { contentDescription = "月間カレンダー" },
         ) {
             val calendarHeight = maxHeight
+            val colWidth = maxWidth / 7
             val lineHeight = with(density) { dayLineHeight.toDp() }
             val dateHeight = maxOf(24.dp, with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() } + 2.dp)
             val labelSlot = lineHeight + dayGap
             val entrySlot = lineHeight + dayGap + dayEntryPadding * 2 + 2.dp
             val todayEpoch = today.toEpochDay()
+            val canInteract: () -> Boolean = { !pager.isScrollInProgress }
 
             HorizontalPager(
                 state = pager,
+                key = { it },
                 modifier = Modifier.fillMaxSize().clipToBounds(),
                 beyondViewportPageCount = 1,
                 userScrollEnabled = drag.entry == null && range.start == null && !addDrag.active,
             ) { page ->
-                val weeks = remember(page) { monthWeeks(monthAt(page)) }
-                val interactive = page == pager.settledPage && !pager.isScrollInProgress
-                val accessibility = if (page == pager.currentPage) Modifier else Modifier.clearAndSetSemantics {}
-                val rowHeight = calendarHeight / weeks.size
-                Column(Modifier.fillMaxSize().then(accessibility)) {
-                    weeks.forEachIndexed { weekIndex, week ->
-                        val weekHasHoliday = week.any { it != null && holidays[it.toEpochDay()] != null }
-                        val baseDetailHeight = rowHeight - dateHeight - dayPadding * 2 - 3.dp
-                        val reserveHolidayRow = weekHasHoliday && baseDetailHeight >= labelSlot
-                        val entriesTopOffset = 1.dp + dayPadding + dateHeight + dayGap +
-                            if (reserveHolidayRow) labelSlot else 0.dp
-                        val availableHeights = List(week.size) { column ->
-                            val clearance = if (weekIndex == weeks.lastIndex && column == week.lastIndex) {
+                val month = remember(page) { monthAt(page) }
+                val isSettled by remember(pager, page) { derivedStateOf { page == pager.settledPage } }
+                val selectedInMonth = if (selected.year == month.year && selected.monthValue == month.monthValue) {
+                    selected
+                } else {
+                    null
+                }
+                MonthPage(
+                    month = month,
+                    today = today,
+                    todayEpoch = todayEpoch,
+                    selected = selectedInMonth,
+                    interactive = isSettled,
+                    canInteract = canInteract,
+                    calendarHeight = calendarHeight,
+                    colWidth = colWidth,
+                    dateHeight = dateHeight,
+                    labelSlot = labelSlot,
+                    entrySlot = entrySlot,
+                    calendarEntries = calendarEntries,
+                    folders = folders,
+                    holidays = holidays,
+                    range = range,
+                    drag = drag,
+                    addDrag = addDrag,
+                    onDrop = onDrop,
+                    onDay = onDay,
+                    onEntry = onEntry,
+                    onAdd = onAdd,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthPage(
+    month: YearMonth,
+    today: LocalDate,
+    todayEpoch: Long,
+    selected: LocalDate?,
+    interactive: Boolean,
+    canInteract: () -> Boolean,
+    calendarHeight: Dp,
+    colWidth: Dp,
+    dateHeight: Dp,
+    labelSlot: Dp,
+    entrySlot: Dp,
+    calendarEntries: CalendarEntries,
+    folders: FolderTree,
+    holidays: Map<Long, String>,
+    range: CalendarRangeSelection,
+    drag: CalendarDragState,
+    addDrag: CalendarAddDrag,
+    onDrop: (PlannerEntry, CalendarDestination) -> Unit,
+    onDay: (LocalDate) -> Unit,
+    onEntry: (PlannerEntry) -> Unit,
+    onAdd: (LocalDate) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val weeks = remember(month) { monthWeeks(month) }
+    val accessibility = if (interactive) Modifier else Modifier.clearAndSetSemantics {}
+    val rowHeight = calendarHeight / weeks.size
+    val chipHeight = entrySlot - dayGap
+    Column(Modifier.fillMaxSize().then(accessibility)) {
+        weeks.forEachIndexed { weekIndex, week ->
+            val weekHasHoliday = remember(week, holidays) {
+                week.any { it != null && holidays[it.toEpochDay()] != null }
+            }
+            val baseDetailHeight = rowHeight - dateHeight - dayPadding * 2 - 3.dp
+            val reserveHolidayRow = weekHasHoliday && baseDetailHeight >= labelSlot
+            val entriesTopOffset = 1.dp + dayPadding + dateHeight + dayGap +
+                if (reserveHolidayRow) labelSlot else 0.dp
+            val isLastWeek = weekIndex == weeks.lastIndex
+            val availableHeights = remember(week.size, isLastWeek, rowHeight, baseDetailHeight, reserveHolidayRow, labelSlot) {
+                List(week.size) { column ->
+                    val clearance = if (isLastWeek && column == week.lastIndex) {
+                        cornerAddClearance.coerceAtMost((rowHeight - 39.dp).coerceAtLeast(0.dp))
+                    } else 0.dp
+                    (baseDetailHeight - clearance - if (reserveHolidayRow) labelSlot else 0.dp).coerceAtLeast(0.dp)
+                }
+            }
+            val weekLayout = remember(week, calendarEntries, availableHeights, entrySlot, labelSlot) {
+                layoutWeekEntries(week, calendarEntries, availableHeights, entrySlot, labelSlot)
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Row(Modifier.fillMaxSize()) {
+                    week.forEachIndexed { column, day ->
+                        val cellModifier = Modifier.weight(1f).fillMaxHeight().padding(1.dp)
+                        if (day == null) {
+                            Box(cellModifier)
+                        } else {
+                            val dayNumber = day.toEpochDay()
+                            val hasEntries = calendarEntries.hasEntriesOn(dayNumber)
+                            val holiday = holidays[dayNumber]
+                            val isSelected = day == selected
+                            val isAddTarget = addDrag.targetDay == dayNumber
+                            val clearance = if (isLastWeek && column == week.lastIndex) {
                                 cornerAddClearance.coerceAtMost((rowHeight - 39.dp).coerceAtLeast(0.dp))
                             } else 0.dp
-                            (baseDetailHeight - clearance - if (reserveHolidayRow) labelSlot else 0.dp).coerceAtLeast(0.dp)
-                        }
-                        val weekLayout = remember(week, calendarEntries, availableHeights, entrySlot, labelSlot) {
-                            layoutWeekEntries(week, calendarEntries, availableHeights, entrySlot, labelSlot)
-                        }
-
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                            val colWidth = maxWidth / 7
-                            val chipHeight = entrySlot - dayGap
-                            Row(Modifier.fillMaxSize()) {
-                                week.forEachIndexed { column, day ->
-                                    val cellModifier = Modifier.weight(1f).fillMaxHeight().padding(1.dp)
-                                    if (day == null) {
-                                        Box(cellModifier)
-                                    } else {
-                                        val dayNumber = day.toEpochDay()
-                                        val entriesOnDay = calendarEntries.on(dayNumber)
-                                        val holiday = holidays[dayNumber]
-                                        val isSelected = day == selected
-                                        val isAddTarget = addDrag.targetDay == dayNumber
-                                        val clearance = if (weekIndex == weeks.lastIndex && column == week.lastIndex) {
-                                            cornerAddClearance.coerceAtMost((rowHeight - 39.dp).coerceAtLeast(0.dp))
-                                        } else 0.dp
-                                        val overflowCount = weekLayout.overflowCounts[column]
-                                        val label = buildString {
-                                            append(fullDayLabel(day))
-                                            if (day == today) append("、今日")
-                                            if (holiday != null) append("、").append(holiday)
-                                            if (entriesOnDay.isNotEmpty()) append("、予定あり")
-                                        }
-                                        CalendarDayBackground(
-                                            day = day,
-                                            today = day == today,
-                                            selected = isSelected,
-                                            holiday = if (reserveHolidayRow) holiday else null,
-                                            dateHeight = dateHeight,
-                                            clearance = clearance,
-                                            overflowCount = overflowCount,
-                                            range = range,
-                                            drag = drag,
-                                            isAddTarget = isAddTarget,
-                                            modifier = cellModifier
-                                                .calendarDropTarget(drag, CalendarDestination(dayNumber), interactive)
-                                                .calendarRangeDay(range, dayNumber, interactive)
-                                                .calendarAddTarget(addDrag, dayNumber, interactive)
-                                                .clip(dayShape)
-                                                .calendarAddOutline(isAddTarget, colors.primary, 8.dp)
-                                                .combinedClickable(
-                                                    enabled = interactive,
-                                                    role = Role.Button,
-                                                    onClickLabel = "この日の予定を表示",
-                                                    onClick = { onDay(day) },
-                                                    onDoubleClick = { onAdd(day) },
-                                                )
-                                                .semantics {
-                                                    contentDescription = label
-                                                    this.selected = isSelected
-                                                    if (isAddTarget) stateDescription = "追加先"
-                                                    if (interactive) {
-                                                        customActions = listOf(
-                                                            CustomAccessibilityAction("この日に登録") {
-                                                                onAdd(day)
-                                                                true
-                                                            },
-                                                        )
-                                                    }
+                            val overflowCount = weekLayout.overflowCounts[column]
+                            val label = buildString {
+                                append(fullDayLabel(day))
+                                if (day == today) append("、今日")
+                                if (holiday != null) append("、").append(holiday)
+                                if (hasEntries) append("、予定あり")
+                            }
+                            CalendarDayBackground(
+                                day = day,
+                                today = day == today,
+                                selected = isSelected,
+                                holiday = if (reserveHolidayRow) holiday else null,
+                                dateHeight = dateHeight,
+                                clearance = clearance,
+                                overflowCount = overflowCount,
+                                range = range,
+                                drag = drag,
+                                isAddTarget = isAddTarget,
+                                modifier = cellModifier
+                                    .calendarDropTarget(drag, CalendarDestination(dayNumber), interactive)
+                                    .calendarRangeDay(range, dayNumber, interactive)
+                                    .calendarAddTarget(addDrag, dayNumber, interactive)
+                                    .clip(dayShape)
+                                    .calendarAddOutline(isAddTarget, colors.primary, 8.dp)
+                                    .combinedClickable(
+                                        enabled = interactive,
+                                        role = Role.Button,
+                                        onClickLabel = "この日の予定を表示",
+                                        onClick = { if (canInteract()) onDay(day) },
+                                        onDoubleClick = { if (canInteract()) onAdd(day) },
+                                    )
+                                    .semantics {
+                                        contentDescription = label
+                                        this.selected = isSelected
+                                        if (isAddTarget) stateDescription = "追加先"
+                                        if (interactive) {
+                                            customActions = listOf(
+                                                CustomAccessibilityAction("この日に登録") {
+                                                    if (canInteract()) onAdd(day)
+                                                    true
                                                 },
-                                        )
-                                    }
-                                }
-                            }
-
-                            weekLayout.spanningBars.forEach { bar ->
-                                val spanCols = bar.endCol - bar.startCol + 1
-                                val leftInset = if (bar.continuesBefore && bar.startCol == 0) 0.dp else 3.dp
-                                val rightInset = if (bar.continuesAfter && bar.endCol == 6) 0.dp else 3.dp
-                                val xOffset = colWidth * bar.startCol + leftInset
-                                val barWidth = (colWidth * spanCols - leftInset - rightInset).coerceAtLeast(8.dp)
-                                val yOffset = entriesTopOffset + entrySlot * bar.lane
-                                val entry = bar.entry
-                                CalendarEntryChip(
-                                    entry = entry,
-                                    todayEpoch = todayEpoch,
-                                    category = folders.color(entry.category),
-                                    continuesBefore = bar.continuesBefore,
-                                    continuesAfter = bar.continuesAfter,
-                                    enabled = interactive,
-                                    maxLines = 1,
-                                    onClick = { onEntry(entry) },
-                                    modifier = Modifier
-                                        .offset(x = xOffset, y = yOffset)
-                                        .width(barWidth)
-                                        .height(chipHeight)
-                                        .calendarRangeChip(range, interactive)
-                                        .dragCalendarEntry(
-                                            entry = entry,
-                                            drag = drag,
-                                            enabled = interactive,
-                                            sourceDay = week[bar.startCol]?.toEpochDay() ?: entry.day,
-                                            sourceDayAt = { touchOffset, size ->
-                                                val widthPx = size.width.coerceAtLeast(1)
-                                                val relCol = ((touchOffset.x / widthPx) * spanCols)
-                                                    .toInt()
-                                                    .coerceIn(0, spanCols - 1)
-                                                week[bar.startCol + relCol]?.toEpochDay() ?: entry.day
-                                            },
-                                            onDrop = onDrop,
-                                        ),
-                                )
-                            }
-
-                            weekLayout.singleCells.forEach { single ->
-                                val xOffset = colWidth * single.col + 3.dp
-                                val chipWidth = (colWidth - 6.dp).coerceAtLeast(8.dp)
-                                val yOffset = entriesTopOffset + entrySlot * single.lane
-                                val entry = single.entry
-                                val sourceDay = week[single.col]?.toEpochDay() ?: entry.primaryDay
-                                CalendarEntryChip(
-                                    entry = entry,
-                                    todayEpoch = todayEpoch,
-                                    category = folders.color(entry.category),
-                                    continuesBefore = false,
-                                    continuesAfter = false,
-                                    enabled = interactive,
-                                    maxLines = 1,
-                                    onClick = { onEntry(entry) },
-                                    modifier = Modifier
-                                        .offset(x = xOffset, y = yOffset)
-                                        .width(chipWidth)
-                                        .height(chipHeight)
-                                        .calendarRangeChip(range, interactive)
-                                        .dragCalendarEntry(
-                                            entry = entry,
-                                            drag = drag,
-                                            enabled = interactive,
-                                            sourceDay = sourceDay,
-                                            onDrop = onDrop,
-                                        ),
-                                )
-                            }
+                                            )
+                                        }
+                                    },
+                            )
                         }
                     }
+                }
+
+                weekLayout.spanningBars.forEach { bar ->
+                    val spanCols = bar.endCol - bar.startCol + 1
+                    val leftInset = if (bar.continuesBefore && bar.startCol == 0) 0.dp else 3.dp
+                    val rightInset = if (bar.continuesAfter && bar.endCol == 6) 0.dp else 3.dp
+                    val xOffset = colWidth * bar.startCol + leftInset
+                    val barWidth = (colWidth * spanCols - leftInset - rightInset).coerceAtLeast(8.dp)
+                    val yOffset = entriesTopOffset + entrySlot * bar.lane
+                    val entry = bar.entry
+                    CalendarEntryChip(
+                        entry = entry,
+                        todayEpoch = todayEpoch,
+                        category = folders.color(entry.category),
+                        continuesBefore = bar.continuesBefore,
+                        continuesAfter = bar.continuesAfter,
+                        enabled = interactive,
+                        maxLines = 1,
+                        onClick = { if (canInteract()) onEntry(entry) },
+                        modifier = Modifier
+                            .offset(x = xOffset, y = yOffset)
+                            .width(barWidth)
+                            .height(chipHeight)
+                            .calendarRangeChip(range, interactive)
+                            .dragCalendarEntry(
+                                entry = entry,
+                                drag = drag,
+                                enabled = interactive,
+                                sourceDay = week[bar.startCol]?.toEpochDay() ?: entry.day,
+                                sourceDayAt = { touchOffset, size ->
+                                    val widthPx = size.width.coerceAtLeast(1)
+                                    val relCol = ((touchOffset.x / widthPx) * spanCols)
+                                        .toInt()
+                                        .coerceIn(0, spanCols - 1)
+                                    week[bar.startCol + relCol]?.toEpochDay() ?: entry.day
+                                },
+                                onDrop = onDrop,
+                            ),
+                    )
+                }
+
+                weekLayout.singleCells.forEach { single ->
+                    val xOffset = colWidth * single.col + 3.dp
+                    val chipWidth = (colWidth - 6.dp).coerceAtLeast(8.dp)
+                    val yOffset = entriesTopOffset + entrySlot * single.lane
+                    val entry = single.entry
+                    val sourceDay = week[single.col]?.toEpochDay() ?: entry.primaryDay
+                    CalendarEntryChip(
+                        entry = entry,
+                        todayEpoch = todayEpoch,
+                        category = folders.color(entry.category),
+                        continuesBefore = false,
+                        continuesAfter = false,
+                        enabled = interactive,
+                        maxLines = 1,
+                        onClick = { if (canInteract()) onEntry(entry) },
+                        modifier = Modifier
+                            .offset(x = xOffset, y = yOffset)
+                            .width(chipWidth)
+                            .height(chipHeight)
+                            .calendarRangeChip(range, interactive)
+                            .dragCalendarEntry(
+                                entry = entry,
+                                drag = drag,
+                                enabled = interactive,
+                                sourceDay = sourceDay,
+                                onDrop = onDrop,
+                            ),
+                    )
                 }
             }
         }
@@ -574,12 +638,16 @@ internal fun CalendarEntryChip(
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
     val isTask = entry.isTaskEntry
-    val shape = RoundedCornerShape(
-        topStart = if (continuesBefore) 0.dp else 4.dp,
-        bottomStart = if (continuesBefore) 0.dp else 4.dp,
-        topEnd = if (continuesAfter) 0.dp else 4.dp,
-        bottomEnd = if (continuesAfter) 0.dp else 4.dp,
-    )
+    val shape = if (!continuesBefore && !continuesAfter) {
+        calendarEntryShape
+    } else {
+        RoundedCornerShape(
+            topStart = if (continuesBefore) 0.dp else 4.dp,
+            bottomStart = if (continuesBefore) 0.dp else 4.dp,
+            topEnd = if (continuesAfter) 0.dp else 4.dp,
+            bottomEnd = if (continuesAfter) 0.dp else 4.dp,
+        )
+    }
 
     if (isTask) {
         val due = entry.deadline ?: entry.day

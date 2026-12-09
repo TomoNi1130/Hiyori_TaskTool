@@ -117,15 +117,22 @@ internal fun Modifier.calendarAddTarget(
 }
 
 @Composable
-internal fun Modifier.dragCalendarAdd(state: CalendarAddDrag, enabled: Boolean, onPick: (Long) -> Unit): Modifier {
+internal fun Modifier.dragCalendarAdd(
+    state: CalendarAddDrag,
+    enabled: Boolean,
+    canStart: () -> Boolean = { true },
+    onPick: (Long) -> Unit,
+): Modifier {
     if (!enabled) return this
     val pick by rememberUpdatedState(onPick)
+    val allowed by rememberUpdatedState(canStart)
     var origin by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin = it.boundsInRoot().center }
         .graphicsLayer { alpha = if (state.active) 0f else 1f }
         .pointerInput(state) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (!allowed()) return@awaitEachGesture
                 val buttonCenter = origin
                 val start = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
                     ?: return@awaitEachGesture

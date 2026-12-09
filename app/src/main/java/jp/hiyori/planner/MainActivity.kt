@@ -105,6 +105,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -260,6 +261,7 @@ private fun PlannerScreen(
     var section by rememberSaveable { mutableStateOf(PlannerSection.CALENDAR) }
     val calendarTab = section == PlannerSection.CALENDAR
     var activeFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var folderStatusFilter by rememberSaveable { mutableStateOf(FolderStatusFilter.OPEN) }
     val folderEntries by folderStore.flow.collectAsState(initial = emptyList())
     val customColors by folderStore.customColorsFlow.collectAsState(initial = emptyList())
     val folders = remember(folderEntries, customColors) { FolderTree(folderEntries, customColors) }
@@ -568,8 +570,35 @@ private fun PlannerScreen(
                             )
                             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
+                    } else if (section == PlannerSection.FOLDERS) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "フォルダ",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FolderStatusFilter.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = folderStatusFilter == mode,
+                                        onClick = { folderStatusFilter = mode },
+                                        label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                        modifier = Modifier.testTag("folder-status-${mode.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
                     } else {
-                        Text(if (section == PlannerSection.FOLDERS) "フォルダ" else "予定リスト", fontWeight = FontWeight.Bold)
+                        Text("予定リスト", fontWeight = FontWeight.Bold)
                     }
                 },
                 navigationIcon = {
@@ -698,6 +727,7 @@ private fun PlannerScreen(
         } else if (section == PlannerSection.FOLDERS) {
             FolderScreen(
                 folders, folderStore, entries, folders[activeFolder]?.id,
+                statusFilter = folderStatusFilter,
                 onSelect = { activeFolder = it }, onEdit = ::open, onToggle = ::toggle,
                 onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
                 modifier = Modifier.padding(inset),

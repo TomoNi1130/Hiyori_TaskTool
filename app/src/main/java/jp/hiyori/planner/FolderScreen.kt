@@ -77,6 +77,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+internal enum class FolderStatusFilter(val label: String) {
+    OPEN("未完了"),
+    COMPLETED("完了"),
+    ALL("全て");
+
+    fun matches(entry: PlannerEntry): Boolean = when (this) {
+        OPEN -> !entry.completed
+        COMPLETED -> entry.completed
+        ALL -> true
+    }
+}
+
 private data class FolderNameRequest(val parent: String?, val existing: PlannerFolder? = null)
 private val treeIndent = 16.dp
 private const val maxVisualDepth = 6
@@ -98,14 +110,14 @@ private fun Modifier.treeGuides(branches: List<Boolean>, color: Color): Modifier
     }
 }
 
-private sealed interface FolderRow {
+internal sealed interface FolderRow {
     val branches: List<Boolean>
     data class Heading(val folder: PlannerFolder, override val branches: List<Boolean>) : FolderRow
     data class Task(val entry: PlannerEntry, override val branches: List<Boolean>) : FolderRow
     data object Unfiled : FolderRow { override val branches: List<Boolean> = emptyList() }
 }
 
-private fun folderRows(tree: FolderTree, entries: List<PlannerEntry>, folder: String?): List<FolderRow> {
+internal fun folderRows(tree: FolderTree, entries: List<PlannerEntry>, folder: String?): List<FolderRow> {
     val byFolder = entries.groupBy { tree[it.category]?.id }
     val sort = compareBy<PlannerEntry> { it.completed }
         .thenBy { !it.isTaskEntry }
@@ -153,6 +165,7 @@ internal fun FolderScreen(
     store: PlannerFolderStore,
     entries: List<PlannerEntry>,
     selected: String?,
+    statusFilter: FolderStatusFilter = FolderStatusFilter.OPEN,
     onSelect: (String?) -> Unit,
     onEdit: (PlannerEntry) -> Unit,
     onToggle: (PlannerEntry) -> Unit,
@@ -164,17 +177,25 @@ internal fun FolderScreen(
     var deleting by remember { mutableStateOf<PlannerFolder?>(null) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    LaunchedEffect(selected) { list.scrollToItem(0) }
-    val rows = remember(tree, entries, selected) { folderRows(tree, entries, selected) }
-    val counts = remember(tree, entries) {
+    LaunchedEffect(selected, statusFilter) { list.scrollToItem(0) }
+    val filteredEntries = remember(entries, statusFilter) { entries.filter(statusFilter::matches) }
+    val rows = remember(tree, filteredEntries, selected) { folderRows(tree, filteredEntries, selected) }
+    val totalCounts = remember(tree, entries) {
         val result = mutableMapOf<String, Int>()
         entries.forEach { entry ->
             tree.path(entry.category).forEach { result[it.id] = (result[it.id] ?: 0) + 1 }
         }
         result
     }
+    val visibleCounts = remember(tree, filteredEntries) {
+        val result = mutableMapOf<String, Int>()
+        filteredEntries.forEach { entry ->
+            tree.path(entry.category).forEach { result[it.id] = (result[it.id] ?: 0) + 1 }
+        }
+        result
+    }
     val canDelete: (PlannerFolder) -> Boolean = { folder ->
-        counts[folder.id] == null && tree.children(folder.id).isEmpty()
+        totalCounts[folder.id] == null && tree.children(folder.id).isEmpty()
     }
     val current = tree[selected]
     val today = LocalDate.now().toEpochDay()
@@ -183,23 +204,19 @@ internal fun FolderScreen(
     Column(modifier.fillMaxSize().background(colors.surface)) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FolderBreadcrumbs(tree, selected, onSelect, Modifier.weight(1f))
-                    TextButton(onClick = { nameRequest = FolderNameRequest(selected) }) {
-                        Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                        Text("新規フォルダ", Modifier.padding(start = 4.dp))
-                    }
-                }
                 if (current != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FolderBreadcrumbs(tree, selected, onSelect, Modifier.fillMaxWidth())
+                    }
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         FolderIcon(tree.color(current.id)?.ink ?: colors.primary, Modifier.padding(end = 8.dp).size(29.dp))
                         Text(current.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold)
-                        Text("${counts[current.id] ?: 0}件", color = colors.onSurfaceVariant,
+                        Text("${visibleCounts[current.id] ?: 0}件", color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.labelLarge)
                         FolderActions(current, canDelete(current),
                             onAdd = { nameRequest = FolderNameRequest(current.id) },
@@ -211,7 +228,7 @@ internal fun FolderScreen(
                 }
                 if (rows.any { it is FolderRow.Task && it.entry.deadline != null }) {
                     Text(
-                        "締切", Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 5.dp),
+                        "締切", Modifier.fillMaxWidth().padding(end = 16.dp, top = 4.dp, bottom = 5.dp),
                         color = colors.onSurfaceVariant, textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -219,8 +236,17 @@ internal fun FolderScreen(
             }
         }
         if (rows.isEmpty()) {
+            val emptyMessage = when (statusFilter) {
+                FolderStatusFilter.COMPLETED -> "完了済みの予定・タスクはありません。"
+                FolderStatusFilter.OPEN -> if (current != null && (totalCounts[current.id] ?: 0) > 0) {
+                    "未完了の予定・タスクはありません。"
+                } else {
+                    "フォルダやタスクを追加できます。"
+                }
+                FolderStatusFilter.ALL -> "フォルダやタスクを追加できます。"
+            }
             Text(
-                "フォルダやタスクを追加できます。",
+                emptyMessage,
                 Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -238,7 +264,7 @@ internal fun FolderScreen(
                         is FolderRow.Heading -> {
                             val folder = row.folder
                             FolderHeading(
-                                folder, row.branches, tree.color(folder.id), counts[folder.id] ?: 0,
+                                folder, row.branches, tree.color(folder.id), visibleCounts[folder.id] ?: 0,
                                 onOpen = { onSelect(folder.id) },
                             ) {
                                 FolderActions(folder, canDelete(folder),

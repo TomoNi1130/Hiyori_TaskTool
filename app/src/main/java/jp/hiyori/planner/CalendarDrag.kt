@@ -99,8 +99,17 @@ internal data class DropRegion(
     }
 }
 
+internal fun monthGridDayAt(bounds: Rect, weeks: List<List<LocalDate?>>, point: Offset): Long? {
+    if (weeks.isEmpty() || bounds.width <= 0f || bounds.height <= 0f || !bounds.contains(point)) return null
+    val col = (((point.x - bounds.left) / bounds.width) * 7f).toInt().coerceIn(0, 6)
+    val row = (((point.y - bounds.top) / bounds.height) * weeks.size).toInt().coerceIn(0, weeks.lastIndex)
+    return weeks[row][col]?.toEpochDay()
+}
+
 internal class CalendarDragState {
     private val regions = mutableMapOf<Any, DropRegion>()
+    private var monthGridBounds = Rect.Zero
+    private var monthGridWeeks: List<List<LocalDate?>> = emptyList()
     var entry by mutableStateOf<PlannerEntry?>(null)
         private set
     var position by mutableStateOf(Offset.Zero)
@@ -109,6 +118,17 @@ internal class CalendarDragState {
         private set
     private var minuteOffset = 0f
     private var moved = false
+
+    fun setMonthGrid(bounds: Rect, weeks: List<List<LocalDate?>>) {
+        monthGridBounds = bounds
+        monthGridWeeks = weeks
+        if (entry != null && moved) destination = hit()
+    }
+
+    fun clearMonthGrid() {
+        monthGridBounds = Rect.Zero
+        monthGridWeeks = emptyList()
+    }
 
     fun register(key: Any, region: DropRegion) {
         regions[key] = region
@@ -146,7 +166,8 @@ internal class CalendarDragState {
     }
 
     private fun hit(): CalendarDestination? =
-        regions.values.firstOrNull { it.bounds.contains(position) }?.at(position, minuteOffset)
+        monthGridDayAt(monthGridBounds, monthGridWeeks, position)?.let(::CalendarDestination)
+            ?: regions.values.firstOrNull { it.bounds.contains(position) }?.at(position, minuteOffset)
 }
 
 @Composable

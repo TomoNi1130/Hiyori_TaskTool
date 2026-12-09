@@ -18,10 +18,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import java.time.LocalDate
 
 internal class CalendarRangeSelection {
     private val days = mutableMapOf<Long, Rect>()
     private val chips = mutableMapOf<Any, Rect>()
+    private var gridBounds = Rect.Zero
+    private var gridWeeks: List<List<LocalDate?>> = emptyList()
     private var end by mutableStateOf<Long?>(null)
     var start by mutableStateOf<Long?>(null)
         private set
@@ -64,6 +67,17 @@ internal class CalendarRangeSelection {
         if (start != null) end = dayAt(position) ?: fallback
     }
 
+    fun setMonthGrid(bounds: Rect, weeks: List<List<LocalDate?>>) {
+        gridBounds = bounds
+        gridWeeks = weeks
+        if (start != null) dayAt(position)?.let { end = it }
+    }
+
+    fun clearMonthGrid() {
+        gridBounds = Rect.Zero
+        gridWeeks = emptyList()
+    }
+
     fun registerDay(day: Long, bounds: Rect) {
         days[day] = bounds
         if (start != null && bounds.contains(position)) end = day
@@ -81,7 +95,9 @@ internal class CalendarRangeSelection {
         chips.remove(key)
     }
 
-    private fun dayAt(point: Offset): Long? = days.entries.firstOrNull { it.value.contains(point) }?.key
+    private fun dayAt(point: Offset): Long? =
+        monthGridDayAt(gridBounds, gridWeeks, point)
+            ?: days.entries.firstOrNull { it.value.contains(point) }?.key
 }
 
 @Composable

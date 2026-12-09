@@ -105,11 +105,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -191,11 +193,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshReminderSettings()
+        refreshReminderSettings(delayMillis = 400L)
     }
 
-    private fun refreshReminderSettings() {
+    private fun refreshReminderSettings(delayMillis: Long = 0L) {
         lifecycleScope.launch {
+            if (delayMillis > 0L) delay(delayMillis)
             val reminders = plannerApp.reminders
             permission = withContext(Dispatchers.IO) {
                 ReminderPermission(reminders.canNotify(), reminders.canScheduleExactly())
@@ -272,6 +275,8 @@ private fun PlannerScreen(
     val today = LocalDate.now()
     val dao = database.planner()
     var section by rememberSaveable { mutableStateOf(PlannerSection.CALENDAR) }
+    var visitedSections by remember { mutableStateOf(setOf(section)) }
+    if (section !in visitedSections) visitedSections = visitedSections + section
     val calendarTab = section == PlannerSection.CALENDAR
     var activeFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var folderStatusFilter by rememberSaveable { mutableStateOf(FolderStatusFilter.OPEN) }
@@ -704,97 +709,109 @@ private fun PlannerScreen(
                     CircularProgressIndicator(Modifier.semantics { contentDescription = "読み込み中" })
                 }
             }
-        } else if (calendarTab) {
-            Box(Modifier.fillMaxSize().padding(inset)) {
-                val openDay: (LocalDate) -> Unit = { day ->
-                    if (draft == null) {
-                        selectedEpochDay = day.toEpochDay()
-                        showAgenda = true
-                    }
-                }
-                if (weekly) {
-                    WeekCalendar(
-                        selectedDay, today, calendarEntries, holidays, folders, drag, addDrag, openDay,
-                        { detailId = it.id }, ::drop,
-                    )
-                } else {
-                    MonthCalendar(
-                        pager = pager, today = today, selected = selectedDay, calendarEntries = calendarEntries,
-                        holidays = holidays, folders = folders, drag = drag, addDrag = addDrag, onDrop = ::drop, onDay = openDay,
-                        onEntry = { detailId = it.id },
-                        onAdd = { day -> addOnDay(day.toEpochDay()) },
-                        onRange = { first, last ->
-                            showAgenda = false
-                            val lastDate = LocalDate.ofEpochDay(last)
-                            selectedEpochDay = if (YearMonth.from(lastDate) == monthAt(pager.currentPage)) last else first
-                            draft = EntryDraft(day = first, endDay = last.takeUnless { it == first })
-                        },
-                    )
-                }
-                CalendarDragPreview(drag, Modifier.matchParentSize())
-                CalendarAddCursor(addDrag, Modifier.matchParentSize())
-            }
-        } else if (section == PlannerSection.FOLDERS) {
-            FolderScreen(
-                folders, folderStore, entries, folders[activeFolder]?.id,
-                statusFilter = folderStatusFilter,
-                onSelect = { activeFolder = it }, onEdit = ::open, onToggle = ::toggle,
-                onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
-                modifier = Modifier.padding(inset),
-            )
         } else {
-            Column(Modifier.fillMaxSize().padding(inset)) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, label = { Text("予定・タスクを検索") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "検索をクリア") }
-                        }
-                    },
-                )
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ListFilter.entries.forEach { mode ->
-                        FilterChip(selected = filter == mode, onClick = {
-                            filter = mode
-                            scope.launch { listScroll.scrollToItem(0) }
-                        }, label = { Text(mode.label) })
-                    }
-                }
-                if (filter == ListFilter.DEADLINE && widgets.isRequestPinAppWidgetSupported) {
-                    TextButton(
-                        onClick = { widgets.requestPinAppWidget(ComponentName(context, DeadlineWidget::class.java), null, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    ) { Text("ウィジェットを追加") }
-                }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    state = listScroll,
-                    contentPadding = PaddingValues(bottom = plannerAddClearance),
-                ) {
-                    if (listEntries.isEmpty()) {
-                        item { EmptyState(if (entries.isEmpty()) "登録された予定はありません" else "該当する予定はありません") }
-                    } else if (filter == ListFilter.DEADLINE) {
-                        items(listEntries, key = { it.id }) { entry ->
-                            SwipeableTaskRow(entry, { completeBySwipe(entry) }, { rescheduleId = entry.id }) {
-                                EntryRow(entry, folders, onEdit = { open(entry) }, onToggle = { toggle(entry) }, showDeadline = true)
-                            }
-                        }
-                    } else {
-                        listEntries.groupBy(PlannerEntry::primaryDay).forEach { (day, daily) ->
-                            stickyHeader(key = "day-$day") {
-                                Surface(color = colors.surfaceVariant) {
-                                    if (day == null) {
-                                        Text("日付未定", Modifier.fillMaxWidth().padding(14.dp), fontWeight = FontWeight.Bold)
-                                    } else {
-                                        DayHeading(LocalDate.ofEpochDay(day), daily.size, today)
-                                    }
+            Box(Modifier.fillMaxSize().padding(inset)) {
+                if (PlannerSection.CALENDAR in visitedSections) {
+                    KeepAliveTab(visible = calendarTab, modifier = Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize()) {
+                            val openDay: (LocalDate) -> Unit = { day ->
+                                if (draft == null) {
+                                    selectedEpochDay = day.toEpochDay()
+                                    showAgenda = true
                                 }
                             }
-                            items(daily, key = { it.id }) { entry ->
-                                SwipeableTaskRow(entry, { completeBySwipe(entry) }, { rescheduleId = entry.id }) {
-                                    EntryRow(entry, folders, onEdit = { open(entry) }, onToggle = { toggle(entry) })
+                            if (weekly) {
+                                WeekCalendar(
+                                    selectedDay, today, calendarEntries, holidays, folders, drag, addDrag, openDay,
+                                    { detailId = it.id }, ::drop,
+                                )
+                            } else {
+                                MonthCalendar(
+                                    pager = pager, today = today, selected = selectedDay, calendarEntries = calendarEntries,
+                                    holidays = holidays, folders = folders, drag = drag, addDrag = addDrag, onDrop = ::drop, onDay = openDay,
+                                    onEntry = { detailId = it.id },
+                                    onAdd = { day -> addOnDay(day.toEpochDay()) },
+                                    onRange = { first, last ->
+                                        showAgenda = false
+                                        val lastDate = LocalDate.ofEpochDay(last)
+                                        selectedEpochDay = if (YearMonth.from(lastDate) == monthAt(pager.currentPage)) last else first
+                                        draft = EntryDraft(day = first, endDay = last.takeUnless { it == first })
+                                    },
+                                )
+                            }
+                            CalendarDragPreview(drag, Modifier.matchParentSize())
+                            CalendarAddCursor(addDrag, Modifier.matchParentSize())
+                        }
+                    }
+                }
+                if (PlannerSection.FOLDERS in visitedSections) {
+                    KeepAliveTab(visible = section == PlannerSection.FOLDERS, modifier = Modifier.fillMaxSize()) {
+                        FolderScreen(
+                            folders, folderStore, entries, folders[activeFolder]?.id,
+                            statusFilter = folderStatusFilter,
+                            onSelect = { activeFolder = it }, onEdit = ::open, onToggle = ::toggle,
+                            onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                if (PlannerSection.LIST in visitedSections) {
+                    KeepAliveTab(visible = section == PlannerSection.LIST, modifier = Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize()) {
+                            OutlinedTextField(
+                                value = query, onValueChange = { query = it }, label = { Text("予定・タスクを検索") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) {
+                                        IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "検索をクリア") }
+                                    }
+                                },
+                            )
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ListFilter.entries.forEach { mode ->
+                                    FilterChip(selected = filter == mode, onClick = {
+                                        filter = mode
+                                        scope.launch { listScroll.scrollToItem(0) }
+                                    }, label = { Text(mode.label) })
+                                }
+                            }
+                            if (filter == ListFilter.DEADLINE && widgets.isRequestPinAppWidgetSupported) {
+                                TextButton(
+                                    onClick = { widgets.requestPinAppWidget(ComponentName(context, DeadlineWidget::class.java), null, null) },
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                ) { Text("ウィジェットを追加") }
+                            }
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                state = listScroll,
+                                contentPadding = PaddingValues(bottom = plannerAddClearance),
+                            ) {
+                                if (listEntries.isEmpty()) {
+                                    item { EmptyState(if (entries.isEmpty()) "登録された予定はありません" else "該当する予定はありません") }
+                                } else if (filter == ListFilter.DEADLINE) {
+                                    items(listEntries, key = { it.id }) { entry ->
+                                        SwipeableTaskRow(entry, { completeBySwipe(entry) }, { rescheduleId = entry.id }) {
+                                            EntryRow(entry, folders, onEdit = { open(entry) }, onToggle = { toggle(entry) }, showDeadline = true)
+                                        }
+                                    }
+                                } else {
+                                    listEntries.groupBy(PlannerEntry::primaryDay).forEach { (day, daily) ->
+                                        stickyHeader(key = "day-$day") {
+                                            Surface(color = colors.surfaceVariant) {
+                                                if (day == null) {
+                                                    Text("日付未定", Modifier.fillMaxWidth().padding(14.dp), fontWeight = FontWeight.Bold)
+                                                } else {
+                                                    DayHeading(LocalDate.ofEpochDay(day), daily.size, today)
+                                                }
+                                            }
+                                        }
+                                        items(daily, key = { it.id }) { entry ->
+                                            SwipeableTaskRow(entry, { completeBySwipe(entry) }, { rescheduleId = entry.id }) {
+                                                EntryRow(entry, folders, onEdit = { open(entry) }, onToggle = { toggle(entry) })
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -943,6 +960,29 @@ private fun PlannerScreen(
             onAllowNotifications = onAllowNotifications,
             onAllowExactAlarm = onAllowExactAlarm,
         )
+    }
+}
+
+@Composable
+private fun KeepAliveTab(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(
+        content = content,
+        modifier = if (visible) modifier else Modifier.clearAndSetSemantics {},
+    ) { measurables, constraints ->
+        if (!visible) {
+            layout(0, 0) {}
+        } else {
+            val placeables = measurables.map { it.measure(constraints) }
+            val width = placeables.maxOfOrNull { it.width } ?: constraints.minWidth
+            val height = placeables.maxOfOrNull { it.height } ?: constraints.minHeight
+            layout(width, height) {
+                placeables.forEach { it.placeRelative(0, 0) }
+            }
+        }
     }
 }
 

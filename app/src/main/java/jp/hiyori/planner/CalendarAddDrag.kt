@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 private const val addDragGain = 2.5f
@@ -53,6 +54,8 @@ internal fun calendarAddPosition(origin: Offset, movement: Offset, viewport: Rec
 internal class CalendarAddDrag {
     private data class Region(val day: Long, val bounds: Rect, val wholeColumn: Boolean)
     private val regions = mutableMapOf<Any, Region>()
+    private var monthGridBounds = Rect.Zero
+    private var monthGridWeeks: List<List<LocalDate?>> = emptyList()
     private var viewport = Rect.Zero
 
     var position by mutableStateOf<Offset?>(null)
@@ -63,6 +66,18 @@ internal class CalendarAddDrag {
 
     fun setViewport(bounds: Rect) {
         viewport = bounds
+        updateTarget()
+    }
+
+    fun setMonthGrid(bounds: Rect, weeks: List<List<LocalDate?>>) {
+        monthGridBounds = bounds
+        monthGridWeeks = weeks
+        updateTarget()
+    }
+
+    fun clearMonthGrid() {
+        monthGridBounds = Rect.Zero
+        monthGridWeeks = emptyList()
         updateTarget()
     }
 
@@ -93,10 +108,11 @@ internal class CalendarAddDrag {
             targetDay = null
             return
         }
-        targetDay = regions.values.firstOrNull { region ->
-            if (region.wholeColumn) point.x >= region.bounds.left && point.x < region.bounds.right
-            else region.bounds.contains(point)
-        }?.day
+        targetDay = monthGridDayAt(monthGridBounds, monthGridWeeks, point)
+            ?: regions.values.firstOrNull { region ->
+                if (region.wholeColumn) point.x >= region.bounds.left && point.x < region.bounds.right
+                else region.bounds.contains(point)
+            }?.day
     }
 }
 

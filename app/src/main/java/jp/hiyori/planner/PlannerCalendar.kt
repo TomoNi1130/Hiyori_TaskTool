@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -395,10 +396,28 @@ private fun MonthPage(
 ) {
     val colors = MaterialTheme.colorScheme
     val weeks = remember(month) { monthWeeks(month) }
-    val accessibility = if (interactive) Modifier else Modifier.clearAndSetSemantics {}
+    if (interactive) {
+        DisposableEffect(weeks, drag, range, addDrag) {
+            onDispose {
+                drag.clearMonthGrid()
+                range.clearMonthGrid()
+                addDrag.clearMonthGrid()
+            }
+        }
+    }
+    val gridModifier = if (interactive) {
+        Modifier.onGloballyPositioned { coordinates ->
+            val bounds = coordinates.boundsInRoot()
+            drag.setMonthGrid(bounds, weeks)
+            range.setMonthGrid(bounds, weeks)
+            addDrag.setMonthGrid(bounds, weeks)
+        }
+    } else {
+        Modifier.clearAndSetSemantics {}
+    }
     val rowHeight = calendarHeight / weeks.size
     val chipHeight = entrySlot - dayGap
-    Column(Modifier.fillMaxSize().then(accessibility)) {
+    Column(Modifier.fillMaxSize().then(gridModifier)) {
         weeks.forEachIndexed { weekIndex, week ->
             val weekHasHoliday = remember(week, holidays) {
                 week.any { it != null && holidays[it.toEpochDay()] != null }
@@ -444,9 +463,6 @@ private fun MonthPage(
                                     if (hasEntries) append("、予定あり")
                                 }
                                 cellModifier
-                                    .calendarDropTarget(drag, CalendarDestination(dayNumber), true)
-                                    .calendarRangeDay(range, dayNumber, true)
-                                    .calendarAddTarget(addDrag, dayNumber, true)
                                     .calendarAddOutline(isAddTarget, colors.primary, 8.dp)
                                     .combinedClickable(
                                         role = Role.Button,

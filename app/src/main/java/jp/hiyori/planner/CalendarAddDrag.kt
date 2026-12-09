@@ -107,13 +107,14 @@ internal fun Modifier.calendarAddTarget(
     enabled: Boolean = true,
     wholeColumn: Boolean = false,
 ): Modifier {
+    if (!enabled) return this
     val key = remember { Any() }
-    DisposableEffect(state, key, day, enabled, wholeColumn) {
+    DisposableEffect(state, key, day, wholeColumn) {
         onDispose { state.unregister(key) }
     }
-    return if (enabled) onGloballyPositioned {
+    return onGloballyPositioned {
         state.register(key, day, it.boundsInRoot(), wholeColumn)
-    } else this
+    }
 }
 
 @Composable

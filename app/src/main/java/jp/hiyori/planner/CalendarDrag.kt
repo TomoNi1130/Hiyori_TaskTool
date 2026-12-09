@@ -156,11 +156,12 @@ internal fun Modifier.calendarDropTarget(
     enabled: Boolean = true,
     pixelsPerMinute: Float = 0f,
 ): Modifier {
+    if (!enabled) return this
     val key = remember { Any() }
-    DisposableEffect(drag, key, destination, enabled) {
+    DisposableEffect(drag, key, destination) {
         onDispose { drag.unregister(key) }
     }
-    return if (!enabled) this else onGloballyPositioned { coordinates ->
+    return onGloballyPositioned { coordinates ->
         drag.register(
             key, DropRegion(coordinates.boundsInRoot(), destination, coordinates.localToRoot(Offset.Zero).y, pixelsPerMinute),
         )

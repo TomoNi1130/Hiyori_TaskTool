@@ -86,19 +86,21 @@ internal class CalendarRangeSelection {
 
 @Composable
 internal fun Modifier.calendarRangeDay(selection: CalendarRangeSelection, day: Long, enabled: Boolean): Modifier {
-    DisposableEffect(selection, day, enabled) {
+    if (!enabled) return this
+    DisposableEffect(selection, day) {
         onDispose { selection.unregisterDay(day) }
     }
-    return if (enabled) onGloballyPositioned { selection.registerDay(day, it.boundsInRoot()) } else this
+    return onGloballyPositioned { selection.registerDay(day, it.boundsInRoot()) }
 }
 
 @Composable
 internal fun Modifier.calendarRangeChip(selection: CalendarRangeSelection, enabled: Boolean): Modifier {
+    if (!enabled) return this
     val key = remember { Any() }
-    DisposableEffect(selection, enabled) {
+    DisposableEffect(selection) {
         onDispose { selection.unregisterChip(key) }
     }
-    return if (enabled) onGloballyPositioned { selection.registerChip(key, it.boundsInRoot()) } else this
+    return onGloballyPositioned { selection.registerChip(key, it.boundsInRoot()) }
 }
 
 @Composable

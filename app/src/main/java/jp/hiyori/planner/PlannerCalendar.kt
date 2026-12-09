@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +88,7 @@ internal fun Context.showPlannerDatePicker(
 
 private const val visibleEntriesPerDay = 3
 private val dayShape = RoundedCornerShape(8.dp)
+private val taskDotShape = RoundedCornerShape(2.dp)
 internal val calendarEntryShape = RoundedCornerShape(4.dp)
 private val dayGap = 2.dp
 private val dayPadding = 2.dp
@@ -318,12 +320,18 @@ internal fun MonthCalendar(
             val entrySlot = lineHeight + dayGap + dayEntryPadding * 2 + 2.dp
             val todayEpoch = today.toEpochDay()
             val canInteract: () -> Boolean = { !pager.isScrollInProgress }
+            var preloadAdjacent by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                delay(300)
+                preloadAdjacent = true
+            }
 
             HorizontalPager(
                 state = pager,
                 key = { it },
                 modifier = Modifier.fillMaxSize().clipToBounds(),
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = if (preloadAdjacent) 1 else 0,
                 userScrollEnabled = drag.entry == null && range.start == null && !addDrag.active,
             ) { page ->
                 val month = remember(page) { monthAt(page) }
@@ -420,39 +428,27 @@ private fun MonthPage(
                             Box(cellModifier)
                         } else {
                             val dayNumber = day.toEpochDay()
-                            val hasEntries = calendarEntries.hasEntriesOn(dayNumber)
                             val holiday = holidays[dayNumber]
                             val isSelected = day == selected
-                            val isAddTarget = addDrag.targetDay == dayNumber
+                            val isAddTarget = interactive && addDrag.targetDay == dayNumber
                             val clearance = if (isLastWeek && column == week.lastIndex) {
                                 cornerAddClearance.coerceAtMost((rowHeight - 39.dp).coerceAtLeast(0.dp))
                             } else 0.dp
                             val overflowCount = weekLayout.overflowCounts[column]
-                            val label = buildString {
-                                append(fullDayLabel(day))
-                                if (day == today) append("、今日")
-                                if (holiday != null) append("、").append(holiday)
-                                if (hasEntries) append("、予定あり")
-                            }
-                            CalendarDayBackground(
-                                day = day,
-                                today = day == today,
-                                selected = isSelected,
-                                holiday = if (reserveHolidayRow) holiday else null,
-                                dateHeight = dateHeight,
-                                clearance = clearance,
-                                overflowCount = overflowCount,
-                                range = range,
-                                drag = drag,
-                                isAddTarget = isAddTarget,
-                                modifier = cellModifier
-                                    .calendarDropTarget(drag, CalendarDestination(dayNumber), interactive)
-                                    .calendarRangeDay(range, dayNumber, interactive)
-                                    .calendarAddTarget(addDrag, dayNumber, interactive)
-                                    .clip(dayShape)
+                            val interactiveModifier = if (interactive) {
+                                val hasEntries = calendarEntries.hasEntriesOn(dayNumber)
+                                val label = buildString {
+                                    append(fullDayLabel(day))
+                                    if (day == today) append("、今日")
+                                    if (holiday != null) append("、").append(holiday)
+                                    if (hasEntries) append("、予定あり")
+                                }
+                                cellModifier
+                                    .calendarDropTarget(drag, CalendarDestination(dayNumber), true)
+                                    .calendarRangeDay(range, dayNumber, true)
+                                    .calendarAddTarget(addDrag, dayNumber, true)
                                     .calendarAddOutline(isAddTarget, colors.primary, 8.dp)
                                     .combinedClickable(
-                                        enabled = interactive,
                                         role = Role.Button,
                                         onClickLabel = "この日の予定を表示",
                                         onClick = { if (canInteract()) onDay(day) },
@@ -462,15 +458,29 @@ private fun MonthPage(
                                         contentDescription = label
                                         this.selected = isSelected
                                         if (isAddTarget) stateDescription = "追加先"
-                                        if (interactive) {
-                                            customActions = listOf(
-                                                CustomAccessibilityAction("この日に登録") {
-                                                    if (canInteract()) onAdd(day)
-                                                    true
-                                                },
-                                            )
-                                        }
-                                    },
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("この日に登録") {
+                                                if (canInteract()) onAdd(day)
+                                                true
+                                            },
+                                        )
+                                    }
+                            } else {
+                                cellModifier
+                            }
+                            CalendarDayBackground(
+                                day = day,
+                                today = day == today,
+                                selected = isSelected,
+                                holiday = if (reserveHolidayRow) holiday else null,
+                                dateHeight = dateHeight,
+                                clearance = clearance,
+                                overflowCount = overflowCount,
+                                interactive = interactive,
+                                range = range,
+                                drag = drag,
+                                isAddTarget = isAddTarget,
+                                modifier = interactiveModifier,
                             )
                         }
                     }
@@ -565,6 +575,7 @@ private fun CalendarDayBackground(
     dateHeight: Dp,
     clearance: Dp,
     overflowCount: Int,
+    interactive: Boolean,
     range: CalendarRangeSelection,
     drag: CalendarDragState,
     isAddTarget: Boolean,
@@ -572,7 +583,7 @@ private fun CalendarDayBackground(
 ) {
     val colors = MaterialTheme.colorScheme
     val closed = holiday != null || day.dayOfWeek == DayOfWeek.SUNDAY
-    val picking = range.includes(day.toEpochDay())
+    val picking = interactive && range.includes(day.toEpochDay())
     val dayBackground = when {
         (selected || isAddTarget) && !closed -> colors.primary
         selected || isAddTarget -> colors.primaryContainer
@@ -580,21 +591,26 @@ private fun CalendarDayBackground(
         else -> Color.Transparent
     }
     val cellBackground = when {
-        isAddTarget || picking || drag.destination?.day == day.toEpochDay() -> colors.primaryContainer
+        isAddTarget || picking || (interactive && drag.destination?.day == day.toEpochDay()) -> colors.primaryContainer
         selected -> colors.primaryContainer.copy(alpha = 0.23f)
         else -> colors.surface
     }
     val borderColor = if (selected || picking) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant
     Column(
         modifier
-            .background(cellBackground)
+            .background(cellBackground, dayShape)
             .border(0.5.dp, borderColor, dayShape)
             .padding(horizontal = 2.dp, vertical = dayPadding)
             .padding(bottom = clearance),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(dayGap),
     ) {
-        Box(Modifier.size(dateHeight).background(dayBackground, CircleShape), contentAlignment = Alignment.Center) {
+        val dateModifier = if (dayBackground != Color.Transparent) {
+            Modifier.size(dateHeight).background(dayBackground, CircleShape)
+        } else {
+            Modifier.size(dateHeight)
+        }
+        Box(dateModifier, contentAlignment = Alignment.Center) {
             Text(
                 day.dayOfMonth.toString(),
                 color = when {
@@ -669,6 +685,21 @@ internal fun CalendarEntryChip(
             category != null -> category.ink
             else -> colors.onPrimaryContainer
         }
+        val taskInteraction = if (enabled) {
+            Modifier
+                .clickable(onClick = onClick)
+                .clearAndSetSemantics {
+                    testTag = "calendar-entry-${entry.id}"
+                    contentDescription = "タスク ${entry.title}"
+                    role = Role.Button
+                    onClick(label = "詳細を表示") {
+                        onClick()
+                        true
+                    }
+                }
+        } else {
+            Modifier
+        }
         Row(
             modifier
                 .clip(shape)
@@ -679,27 +710,14 @@ internal fun CalendarEntryChip(
                         drawRect(accent, Offset.Zero, Size(3.5.dp.toPx(), size.height))
                     }
                 }
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(start = if (entry.completed) 3.dp else 5.dp, end = 2.dp, top = dayEntryPadding, bottom = dayEntryPadding)
-                .clearAndSetSemantics {
-                    testTag = "calendar-entry-${entry.id}"
-                    contentDescription = "タスク ${entry.title}"
-                    role = Role.Button
-                    if (enabled) onClick(label = "詳細を表示") {
-                        onClick()
-                        true
-                    }
-                },
+                .then(taskInteraction)
+                .padding(start = if (entry.completed) 3.dp else 5.dp, end = 2.dp, top = dayEntryPadding, bottom = dayEntryPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
                     .size(8.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .then(
-                        if (entry.completed) Modifier.background(colors.outline)
-                        else Modifier.background(accent),
-                    ),
+                    .background(if (entry.completed) colors.outline else accent, taskDotShape),
             )
             Spacer(Modifier.width(3.dp))
             Text(
@@ -721,21 +739,27 @@ internal fun CalendarEntryChip(
             append(entry.title)
             if (continuesAfter) append(" ▶")
         }
-        Box(
-            modifier
-                .clip(shape)
-                .background(bg)
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 3.dp, vertical = dayEntryPadding)
+        val eventInteraction = if (enabled) {
+            Modifier
+                .clickable(onClick = onClick)
                 .clearAndSetSemantics {
                     testTag = "calendar-entry-${entry.id}"
                     contentDescription = entry.title
                     role = Role.Button
-                    if (enabled) onClick(label = "詳細を表示") {
+                    onClick(label = "詳細を表示") {
                         onClick()
                         true
                     }
-                },
+                }
+        } else {
+            Modifier
+        }
+        Box(
+            modifier
+                .clip(shape)
+                .background(bg)
+                .then(eventInteraction)
+                .padding(horizontal = 3.dp, vertical = dayEntryPadding),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(

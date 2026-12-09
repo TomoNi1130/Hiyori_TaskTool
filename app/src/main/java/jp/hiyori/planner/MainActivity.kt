@@ -120,8 +120,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -153,6 +155,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(transparent, android.graphics.Color.BLACK),
         )
         setContent {
+            val holidays by produceState<Map<Long, String>>(emptyMap()) {
+                value = withContext(Dispatchers.IO) { plannerApp.holidays }
+            }
             PlannerTheme {
                 PlannerScreen(
                     database = plannerApp.database,
@@ -161,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     permission = permission,
                     onAllowNotifications = ::allowNotifications,
                     onAllowExactAlarm = ::allowExactAlarm,
-                    holidays = plannerApp.holidays,
+                    holidays = holidays,
                     widgetOpen = widgetOpen,
                     onWidgetOpened = { widgetOpen = null },
                     externalHiyoriUri = externalHiyoriUri,
@@ -190,9 +195,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshReminderSettings() {
-        val reminders = plannerApp.reminders
-        permission = ReminderPermission(reminders.canNotify(), reminders.canScheduleExactly())
         lifecycleScope.launch {
+            val reminders = plannerApp.reminders
+            permission = withContext(Dispatchers.IO) {
+                ReminderPermission(reminders.canNotify(), reminders.canScheduleExactly())
+            }
             try {
                 reminders.reschedule()
             } catch (error: CancellationException) {
@@ -229,7 +236,11 @@ class MainActivity : ComponentActivity() {
 
 internal data class ReminderPermission(val notifications: Boolean = false, val exact: Boolean = false)
 
-private data class PlannerLoad(val entries: List<PlannerEntry>? = null, val failed: Boolean = false)
+private data class PlannerLoad(
+    val entries: List<PlannerEntry>? = null,
+    val calendarEntries: CalendarEntries = CalendarEntries(emptyList()),
+    val failed: Boolean = false,
+)
 private data class WidgetOpen(val entryId: String?)
 private enum class PlannerSection { CALENDAR, LIST, FOLDERS }
 
@@ -294,7 +305,10 @@ private fun PlannerScreen(
     val load by produceState(PlannerLoad(), dao, revision) {
         value = PlannerLoad()
         try {
-            dao.observeAll().collect { value = PlannerLoad(entries = it) }
+            dao.observeAll().collect { list ->
+                val calendar = withContext(Dispatchers.Default) { CalendarEntries(list) }
+                value = PlannerLoad(entries = list, calendarEntries = calendar)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -302,8 +316,9 @@ private fun PlannerScreen(
         }
     }
     val entries = load.entries
-    val calendarEntries = remember(entries) { CalendarEntries(entries.orEmpty()) }
-    val listEntries = remember(entries, filter, query, today) {
+    val calendarEntries = load.calendarEntries
+    val listEntries = remember(section, entries, filter, query, today) {
+        if (section != PlannerSection.LIST) return@remember emptyList()
         val search = query.trim()
         val todayEpoch = today.toEpochDay()
         val rows = entries.orEmpty().filter { entry ->

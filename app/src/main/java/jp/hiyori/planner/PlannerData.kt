@@ -210,17 +210,32 @@ class PlannerApplication : Application() {
 
     internal val holidays by lazy {
         assets.open("japan-holidays.csv").bufferedReader().useLines { lines ->
-            lines.associate { line ->
-                val (date, title) = line.split(',', limit = 2)
-                LocalDate.parse(date).toEpochDay() to title
+            buildMap(1100) {
+                lines.forEach { line ->
+                    val comma = line.indexOf(',')
+                    if (comma > 0) {
+                        put(LocalDate.parse(line.substring(0, comma)).toEpochDay(), line.substring(comma + 1))
+                    }
+                }
             }
         }
     }
+
+    override fun onCreate() {
+        super.onCreate()
+        Thread { holidays }.start()
+    }
 }
 
-private val dayFormatter = DateTimeFormatter.ofPattern("M月d日（E）", Locale.JAPAN)
-private val fullDayFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日（E）", Locale.JAPAN)
-private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+private fun japaneseWeekday(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.MONDAY -> "月"
+    DayOfWeek.TUESDAY -> "火"
+    DayOfWeek.WEDNESDAY -> "水"
+    DayOfWeek.THURSDAY -> "木"
+    DayOfWeek.FRIDAY -> "金"
+    DayOfWeek.SATURDAY -> "土"
+    DayOfWeek.SUNDAY -> "日"
+}
 
 internal val dayOfWeekOrder = listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.dropLast(1)
 
@@ -231,10 +246,17 @@ internal fun monthWeeks(month: YearMonth): List<List<LocalDate?>> {
     return cells.chunked(7).map { week -> week + List(7 - week.size) { null } }
 }
 
-internal fun dayLabel(date: LocalDate): String = date.format(dayFormatter)
-internal fun fullDayLabel(date: LocalDate): String = date.format(fullDayFormatter)
-internal fun timeLabel(minute: Int): String =
-    LocalTime.ofSecondOfDay(minute * 60L).format(timeFormatter)
+internal fun dayLabel(date: LocalDate): String =
+    "${date.monthValue}月${date.dayOfMonth}日（${japaneseWeekday(date.dayOfWeek)}）"
+
+internal fun fullDayLabel(date: LocalDate): String =
+    "${date.year}年${date.monthValue}月${date.dayOfMonth}日（${japaneseWeekday(date.dayOfWeek)}）"
+
+internal fun timeLabel(minute: Int): String {
+    val hour = minute / 60
+    val min = minute % 60
+    return "${if (hour < 10) "0" else ""}$hour:${if (min < 10) "0" else ""}$min"
+}
 
 internal fun deadlineLabel(day: Long, today: Long): String = when {
     day < today -> "期限切れ ${dayLabel(LocalDate.ofEpochDay(day))}"

@@ -34,15 +34,25 @@ internal class PlannerReminders(private val context: Context, private val dao: P
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val lock = Mutex()
+    @Volatile
+    private var channelReady = false
 
-    init {
-        notifications.createNotificationChannel(
-            NotificationChannel(reminderChannel, "予定のリマインダー", NotificationManager.IMPORTANCE_DEFAULT),
-        )
+    private fun ensureChannel() {
+        if (channelReady) return
+        synchronized(this) {
+            if (channelReady) return
+            notifications.createNotificationChannel(
+                NotificationChannel(reminderChannel, "予定のリマインダー", NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            channelReady = true
+        }
     }
 
-    fun canNotify(): Boolean = notifications.areNotificationsEnabled() &&
-        notifications.getNotificationChannel(reminderChannel)?.importance != NotificationManager.IMPORTANCE_NONE
+    fun canNotify(): Boolean {
+        ensureChannel()
+        return notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(reminderChannel)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     fun canScheduleExactly(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
@@ -59,11 +69,14 @@ internal class PlannerReminders(private val context: Context, private val dao: P
         DeadlineWidget.requestRefresh(context)
     }
 
-    suspend fun reschedule() = lock.withLock {
-        dao.pendingReminders().forEach { entry ->
-            val dueAt = entry.dueAt()
-            if (dueAt != null && dueAt > System.currentTimeMillis()) {
-                schedule(entry)
+    suspend fun reschedule() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            ensureChannel()
+            dao.pendingReminders().forEach { entry ->
+                val dueAt = entry.dueAt()
+                if (dueAt != null && dueAt > System.currentTimeMillis()) {
+                    schedule(entry)
+                }
             }
         }
     }

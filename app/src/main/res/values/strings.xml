@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">日和</string>
+    <string name="deadline_widget_name">締切が近いタスク</string>
+    <string name="deadline_widget_description">締切順に未完了タスクを表示します</string>
+</resources>
